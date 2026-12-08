@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         self.selected_pk = None
         self._page = 0
         self._page_size = 100
-        self.setWindowTitle(f"Научные конференции Коми — {user_login} ({user_role})")
+        self.setWindowTitle(f"❄ Научные конференции Коми — {user_login} ({user_role})")
         self.resize(1250, 780)
         self._build_interface()
         self.show_table('participant')
@@ -402,6 +402,8 @@ class MainWindow(QMainWindow):
             self.status_bar_label.setText(
                 f"Найдено: {total} | Стр. {self._page + 1} из {pages} | "
                 f"{self.user_login} ({self.user_role})")
+            self.prev_btn.setEnabled(self._page > 0)
+            self.next_btn.setEnabled(self._page + 1 < pages)
         except mysql.connector.Error as e:
             QMessageBox.critical(self, "Ошибка БД", str(e))
 

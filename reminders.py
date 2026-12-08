@@ -4,8 +4,29 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QPushButton, QMessageBox,
     QFormLayout, QComboBox, QDateTimeEdit
 )
-from PyQt6.QtCore import QDateTime
+from PyQt6.QtCore import QDateTime, Qt
 from database import get_connection
+
+
+def _show_deadlines_dialog(parent, rows, days):
+    """Диалог, который растягивается под содержимое."""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Дедлайны")
+    layout = QVBoxLayout(dlg)
+    header = QLabel(f"Приближающиеся дедлайны (ближайшие {days} дней):")
+    header.setStyleSheet("font-size: 14px; font-weight: 600;")
+    layout.addWidget(header)
+    for ddate, dtype, ctitle in rows:
+        line = QLabel(f"• {ddate} — {dtype} — {ctitle}")
+        line.setWordWrap(True)
+        line.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(line)
+    ok = QPushButton("ОК")
+    ok.clicked.connect(dlg.accept)
+    layout.addWidget(ok)
+    dlg.setMinimumWidth(430)
+    dlg.adjustSize()
+    dlg.exec()
 
 
 def check_upcoming_deadlines(parent, days=7):
@@ -23,11 +44,9 @@ def check_upcoming_deadlines(parent, days=7):
                          AND d.is_deleted=0 AND c.is_deleted=0
                        ORDER BY d.date""", (days,))
         rows = cur.fetchall()
-        if rows:
-            lines = [f"Приближающиеся дедлайны (ближайшие {days} дней):", ""]
-            for date, dtype, title in rows:
-                lines.append(f"• {date} — {dtype} — {title}")
-            QMessageBox.information(parent, "Дедлайны", "\n".join(lines))
+        if not rows:
+            return
+        _show_deadlines_dialog(parent, rows, days)
     except Exception as e:
         print(f"Ошибка проверки дедлайнов: {e}")
     finally:
@@ -69,8 +88,8 @@ class ReminderDialog(QDialog):
                        JOIN conference c ON d.conference_id=c.id
                        WHERE d.is_deleted=0 AND c.is_deleted=0
                        ORDER BY d.date""")
-        for did, date, dtype, ctitle, cid in cur.fetchall():
-            self.deadline_combo.addItem(f"{date} — {dtype} — {ctitle}", (did, cid))
+        for did, ddate, dtype, ctitle, cid in cur.fetchall():
+            self.deadline_combo.addItem(f"{ddate} — {dtype} — {ctitle}", (did, cid))
         cur.close()
         conn.close()
 
