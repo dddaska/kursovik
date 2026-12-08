@@ -7,9 +7,11 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox, QScrollArea, QCheckBox, QFileDialog
 )
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QShortcut, QKeySequence
 import mysql.connector
 
 import csv_io
+from PyQt6.QtWidgets import QMenu
 import export_helpers
 from app_logger import log_info, log_error, log_exception
 from toast import show_toast
@@ -180,7 +182,11 @@ class MainWindow(QMainWindow):
         root.addWidget(sidebar)
         content = QVBoxLayout()
         self.heading = QLabel()
-        self.heading.setStyleSheet("font-size: 20px; font-weight: bold;")
+        role_colors = {'admin': '#b31412', 'manager': '#1a73e8',
+                       'user': '#188038', 'guest': '#5f6368'}
+        self.heading.setStyleSheet(
+            f"font-size: 20px; font-weight: bold; "
+            f"color: {role_colors.get(self.user_role, '#202124')};")
         content.addWidget(self.heading)
         search_row = QHBoxLayout()
         self.search_input = QLineEdit()
@@ -212,6 +218,12 @@ class MainWindow(QMainWindow):
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.itemSelectionChanged.connect(self.on_select)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setAlternatingRowColors(True)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        self.table.cellDoubleClicked.connect(lambda r, c: self.update_record())
+        self.status_bar_label = QLabel()
+        self.statusBar().addPermanentWidget(self.status_bar_label)
         content.addWidget(self.table)
         buttons = QHBoxLayout()
         self.add_btn = QPushButton("Добавить")
@@ -253,6 +265,13 @@ class MainWindow(QMainWindow):
             self.restore_btn.setVisible(False)
             self.import_btn.setVisible(False)
 
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search_input.setFocus())
+        QShortcut(QKeySequence("F5"), self, activated=self.refresh_table)
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.refresh_table)
+        QShortcut(QKeySequence("Ctrl+E"), self, activated=self.export_csv_current)
+        QShortcut(QKeySequence("Ctrl+I"), self, activated=self._import_if_allowed)
+        QShortcut(QKeySequence("Ctrl+P"), self, activated=self._open_card)
+
         if self.user_role != 'admin':
             self.admin_btn.setVisible(False)
 
@@ -275,6 +294,26 @@ class MainWindow(QMainWindow):
             return row[0] if row else None
         except Exception:
             return None
+
+    def _import_if_allowed(self):
+        if self.import_btn.isVisible():
+            self.import_csv_current()
+
+    def _table_menu(self, pos):
+        menu = QMenu(self)
+        act_edit = menu.addAction("Изменить")
+        act_edit.triggered.connect(self.update_record)
+        act_del = menu.addAction("Удалить")
+        act_del.triggered.connect(self.delete_record)
+        act_res = menu.addAction("Восстановить")
+        act_res.triggered.connect(self.restore_record)
+        act_card = menu.addAction("Карточка участника")
+        act_card.triggered.connect(self._open_card)
+        act_edit.setVisible(self.edit_btn.isVisible())
+        act_del.setVisible(self.del_btn.isVisible())
+        act_res.setVisible(self.restore_btn.isVisible())
+        act_card.setVisible(self.card_btn.isVisible())
+        menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _open_card(self):
         if self.selected_pk is None:
@@ -334,6 +373,7 @@ class MainWindow(QMainWindow):
             params.extend([f"%{search}%"] * len(parts))
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
+        count_q = f"SELECT COUNT(*) FROM ({query}) AS cnt"
         query += f" ORDER BY {cfg['list_alias']}.{cfg['pk']}"
         offset = self._page * self._page_size
         query += f" LIMIT {self._page_size} OFFSET {offset}"
@@ -342,6 +382,8 @@ class MainWindow(QMainWindow):
             cursor = conn.cursor()
             cursor.execute(query, params)
             rows = cursor.fetchall()
+            cursor.execute(count_q, params)
+            total = cursor.fetchone()[0]
             cursor.close()
             conn.close()
             cols = cfg['columns']
@@ -356,6 +398,10 @@ class MainWindow(QMainWindow):
                     self.table.setItem(row_idx, col_idx, item)
             self.table.resizeColumnsToContents()
             self._update_page_label()
+            pages = max(1, (total + self._page_size - 1) // self._page_size)
+            self.status_bar_label.setText(
+                f"Найдено: {total} | Стр. {self._page + 1} из {pages} | "
+                f"{self.user_login} ({self.user_role})")
         except mysql.connector.Error as e:
             QMessageBox.critical(self, "Ошибка БД", str(e))
 
@@ -612,6 +658,8 @@ class LoginWindow(QDialog):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
+    import style
+    app.setStyleSheet(style.APP_QSS)
     login = LoginWindow()
     if login.exec() == QDialog.DialogCode.Accepted:
         window = MainWindow(login.user_login, login.user_role)
